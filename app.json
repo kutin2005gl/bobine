@@ -6,7 +6,11 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#fef2e2",
-    "ios": { "supportsTablet": true },
+    "ios": {
+      "bundleIdentifier": "io.github.kutin2005gl.bobine",
+      "buildNumber": "1",
+      "supportsTablet": true
+    },
     "android": { "adaptiveIcon": { "backgroundColor": "#fef2e2" } },
     "web": { "bundler": "metro" }
   }

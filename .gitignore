@@ -1,6 +1,7 @@
 node_modules/
 .expo/
 dist/
+/ios/
 web-build/
 .env
 .env.*

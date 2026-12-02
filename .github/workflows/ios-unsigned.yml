@@ -1,0 +1,87 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install and check dependencies
+        run: |
+          xcodebuild -version
+          npm ci
+          npx expo install --check
+
+      - name: Generate the iOS project and install pods
+        run: |
+          npx expo prebuild --platform ios --clean --no-install
+          pod install --project-directory=ios
+
+      - name: Build Release for iOS devices
+        run: |
+          xcodebuild build \
+            -workspace ios/Bobine.xcworkspace \
+            -scheme Bobine \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/bobine-derived" \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            | xcbeautify --renderer github-actions
+        shell: bash
+
+      - name: Verify and package Bobine.ipa
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/bobine-derived/Build/Products/Release-iphoneos/Bobine.app"
+          plist="$app/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          platform=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")
+          expected_id=$(node -p 'require("./app.json").expo.ios.bundleIdentifier')
+
+          [[ "$platform" == iPhoneOS ]]
+          [[ "$bundle_id" == "$expected_id" ]]
+          [[ "$(xcrun lipo -archs "$app/$executable")" == arm64 ]]
+          xcrun vtool -show-build "$app/$executable" | grep -E 'platform[[:space:]]+IOS$'
+          test -s "$app/main.jsbundle"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature"
+          if codesign --display "$app" 2>/dev/null; then
+            echo 'The app executable is signed.' >&2
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/bobine-package/Payload" dist
+          ditto "$app" "$RUNNER_TEMP/bobine-package/Payload/Bobine.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/bobine-package/Payload" dist/Bobine.ipa
+          unzip -tq dist/Bobine.ipa
+          shasum -a 256 dist/Bobine.ipa
+
+      - name: Upload Bobine.ipa
+        uses: actions/upload-artifact@v7
+        with:
+          name: Bobine-unsigned-ipa
+          path: dist/Bobine.ipa
+          if-no-files-found: error
+          compression-level: 0
